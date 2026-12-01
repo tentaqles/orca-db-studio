@@ -23,6 +23,47 @@
   <img src="docs/assets/cover.png" alt="DB Studio in Orca: a query and its result grid">
 </p>
 
+## This fork
+
+This is [`tentaqles/orca-db-studio`](https://github.com/tentaqles/orca-db-studio), a fork of [`oscarbotteri/orca-db-studio`](https://github.com/oscarbotteri/orca-db-studio). It exists so that the code Orca runs as a trusted worker is code that was read first: upstream changes come in only after review. The one functional difference is that PostgreSQL connections verify the server certificate ([ADR 0006](docs/adr/0006-postgres-certificate-verified-by-default.md)).
+
+### Install it
+
+```bash
+orca plugin install tentaqles/orca-db-studio --ref <commit>
+```
+
+- Always name a ref. Without one Orca installs the newest `vX.Y.Z` tag, and the tags in this fork are upstream's releases, without the fork's changes.
+- Orca names a plugin after the repository owner, so this installs as `tentaqles.db-studio`, apart from the directory's `oscarbotteri.db-studio`. Keep only one of them installed.
+- Orca's automatic updates cover directory installs only. A Git install changes when you run `orca plugin update`, and one pinned to a commit stays there until you install another commit.
+- Do not add the `orca-plugin` topic to this repository: with a version tag, that topic is what lists a plugin in Orca's community directory.
+
+### Take upstream changes
+
+`upstream` is the original repository, fetch only (`git remote set-url --push upstream DISABLED`).
+
+1. Fetch: `git fetch upstream --no-tags`, then `git log --oneline main..upstream/main`.
+2. Read the diff: `git diff main...upstream/main -- . ':!vendor'`. Look hardest at `src/worker/`, `src/drivers/`, `build/`, `orca-plugin.json` (capabilities) and `package-lock.json` (what `vendor/` is built from).
+3. Rebuild `vendor/` from upstream's source and confirm it matches what upstream committed. Nothing in `vendor/` is edited by hand:
+
+   ```bash
+   git worktree add --detach ../orca-db-studio-upstream upstream/main
+   cd ../orca-db-studio-upstream
+   npm ci && npm run build:check   # Node 24+; fails when vendor/ differs from a fresh build
+   cd - && git worktree remove ../orca-db-studio-upstream
+   ```
+
+   `build:check` needs a POSIX shell. On Windows run it from Git Bash, in a clone with `core.autocrlf=false`, or run `npm run build` and check that `git status --porcelain -- vendor` prints nothing.
+4. Merge on a branch, run the checks, then fast-forward `main`:
+
+   ```bash
+   git switch -c chore/upstream-<version> main
+   git merge upstream/main
+   npm ci && npm run types && npm run verify && npm run build:check && npm run test:drivers
+   ```
+
+5. Install the new commit in Orca with the command above. Orca asks for approval again only when the plugin asks for more access.
+
 ## What is it?
 
 DB Studio is an [Orca](https://github.com/stablyai/orca) plugin for looking at a database from the place you already work.
@@ -60,7 +101,7 @@ Keep a query by moving the file out of `.db-studio/` (a folder Git ignores on it
 **Connections**
 
 - PostgreSQL, MySQL/MariaDB and SQLite, from a form or a pasted connection string (`postgres://`, `mysql://`).
-- Connect to managed PostgreSQL such as Neon over SSL: `sslmode` in a pasted connection string or a worktree `.env` turns it on, and `sslmode=disable` turns it off. The connection is encrypted, but the server certificate is not verified yet, so `verify-ca` and `verify-full` behave like `require`.
+- Connect to PostgreSQL over SSL with the server certificate verified: managed hosts such as Azure, RDS and Neon use it by default, and `sslmode` in a pasted connection string or a worktree `.env` turns it on (`require`, `verify-full`) or off (`disable`). A server with a self-signed certificate is refused until you choose "Do not verify" in the connection's SSL field, or `sslmode=no-verify` in its URL. ([ADR 0006](docs/adr/0006-postgres-certificate-verified-by-default.md))
 - Test, edit and delete saved connections.
 - SQLite files saved as connections from the same form, picked from those found in your workspaces or pasted by path.
 - Tag a saved connection with an environment (local, dev, staging, prod). Its query documents show a colored band and a badge in the toolbar, and the panel row names it. Worktree connections cannot be tagged.

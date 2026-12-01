@@ -1,5 +1,6 @@
 // Parses postgres://, postgresql:// and mysql:// URLs into the fields of the connection form. C2
-import type { ServerEngine } from './protocol'
+import type { ServerEngine, SslMode } from './protocol'
+import { sslModeOfUrl } from './ssl-mode'
 
 export const DEFAULT_PORTS: Record<ServerEngine, number> = { postgres: 5432, mysql: 3306 }
 
@@ -10,8 +11,8 @@ export interface ParsedConnectionString {
   database: string
   user: string
   password: string
-  /** SSL requested by the URL's sslmode; absent when the URL says nothing about it. */
-  ssl?: boolean
+  /** What the URL's sslmode asks for; absent when the URL says nothing about it. */
+  sslMode?: SslMode
 }
 
 const SCHEMES: Record<string, ServerEngine> = {
@@ -38,7 +39,6 @@ export function parseConnectionString(text: string): ParsedConnectionString | un
   }
   const engine = SCHEMES[url.protocol]
   if (!engine || !url.hostname) return undefined
-  const sslmode = url.searchParams.get('sslmode')
   return {
     engine,
     host: decode(url.hostname.replace(/^\[(.*)\]$/, '$1')),
@@ -46,8 +46,7 @@ export function parseConnectionString(text: string): ParsedConnectionString | un
     database: decode(url.pathname.replace(/^\//, '')),
     user: decode(url.username),
     password: decode(url.password),
-    // sslmode=disable turns SSL off; any other value (require, prefer, verify-*) turns it on.
-    // When sslmode is absent the field stays undefined so the driver can decide.
-    ssl: sslmode == null ? undefined : sslmode !== 'disable',
+    // When sslmode is absent the field stays undefined so the driver can decide from the host.
+    sslMode: sslModeOfUrl(url.searchParams.get('sslmode')),
   }
 }

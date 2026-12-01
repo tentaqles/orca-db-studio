@@ -1,7 +1,7 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql'
 import { Client } from 'pg'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import type { Session } from '../../src/drivers'
+import type { Session, SslMode } from '../../src/drivers'
 import { loadDriver } from '../../src/drivers'
 import { driverContract } from './contract'
 
@@ -185,3 +185,100 @@ for (const image of VERSIONS) {
     })
   })
 }
+
+describe('a server with a self-signed certificate', () => {
+  let container: StartedPostgreSqlContainer
+
+  beforeAll(async () => {
+    // The Debian image ships a self-signed certificate of its own, so no private key lives here.
+    container = await new PostgreSqlContainer('postgres:latest')
+      .withCommand([
+        'postgres',
+        '-c',
+        'ssl=on',
+        '-c',
+        'ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem',
+        '-c',
+        'ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key',
+      ])
+      .start()
+  }, 120_000)
+
+  afterAll(async () => {
+    await container?.stop()
+  })
+
+  async function connect(sslMode?: SslMode): Promise<Session> {
+    const driver = await loadDriver('postgres')
+    return driver.connect(
+      {
+        engine: 'postgres',
+        host: container.getHost(),
+        port: container.getPort(),
+        database: container.getDatabase(),
+        user: container.getUsername(),
+        ...(sslMode ? { sslMode } : {}),
+      },
+      container.getPassword(),
+    )
+  }
+
+  /** Whether the server sees the session's connection as encrypted. */
+  async function usesSsl(session: Session): Promise<unknown> {
+    const { rows } = await fetchAll(
+      session,
+      'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()',
+    )
+    return rows[0]?.[0]
+  }
+
+  test('is refused when the certificate is verified, and says how to opt out', async () => {
+    const failure = await connect('verify').then(
+      (session) => session.close().then(() => undefined),
+      (error: Error) => error,
+    )
+    expect(failure?.message).toMatch(/certificate could not be verified: self-signed certificate/)
+    expect(failure?.message).toMatch(/Do not verify/)
+  })
+
+  test('is accepted with the opt-out, and the connection is encrypted', async () => {
+    const session = await connect('no-verify')
+    try {
+      expect(await usesSsl(session)).toBe(true)
+    } finally {
+      await session.close()
+    }
+  })
+
+  test('cancel connects with the same SSL settings as the session', async () => {
+    const session = await connect('no-verify')
+    try {
+      const cursor = await session.query('SELECT pg_sleep(60), 4 AS ssl_cancel_marker', {
+        queryId: 'cancel-ssl',
+      })
+      const failure = cursor.fetch(1).then(
+        () => undefined,
+        (error: Error) => error,
+      )
+      // The second connection would be refused like the first test's if it verified.
+      await expect
+        .poll(async () => {
+          await session.cancel('cancel-ssl')
+          return Promise.race([failure, new Promise((resolve) => setTimeout(resolve, 200))])
+        })
+        .toBeInstanceOf(Error)
+      expect((await failure)?.message).toMatch(/cancel/i)
+    } finally {
+      await session.close()
+    }
+  })
+
+  test('without a mode, a host that is not a managed one connects without SSL', async () => {
+    const session = await connect()
+    try {
+      expect(await usesSsl(session)).toBe(false)
+    } finally {
+      await session.close()
+    }
+  })
+})

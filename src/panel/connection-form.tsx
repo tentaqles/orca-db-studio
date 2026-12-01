@@ -1,7 +1,7 @@
 // The form to create, test, edit and delete a saved connection. C1, C2, C3
 import { Button, Callout, Card, Input, Row, read, Select, Stack, set } from 'orca'
 import { DEFAULT_TONE, ENVIRONMENTS, TONES } from '../environment-label'
-import type { Environment, Tone } from '../protocol'
+import type { Environment, SslMode, Tone } from '../protocol'
 import {
   closeForm,
   deleteFromForm,
@@ -15,6 +15,8 @@ import {
   saveForm,
   setEngine,
   setEnvironment,
+  setSslMode,
+  sslModeOf,
   testForm,
 } from './connection-form-state'
 import { SqliteFields } from './sqlite-fields'
@@ -33,8 +35,39 @@ const ENVIRONMENT_OPTIONS = [
 ]
 const TONE_OPTIONS = TONES.map((value) => ({ value, label: value }))
 
+/** The host's default is a word of its own for the same reason. */
+const HOST_DEFAULT = 'default'
+const SSL_OPTIONS = [
+  { value: HOST_DEFAULT, label: 'Default (verify on managed hosts, off elsewhere)' },
+  { value: 'verify', label: 'Verify certificate' },
+  { value: 'no-verify', label: 'Do not verify (self-signed)' },
+  { value: 'disable', label: 'Off' },
+]
+
 interface FormPartProps {
   draft: FormDraft
+}
+
+/** PostgreSQL only: the certificate is checked unless the person chooses otherwise here. C6 */
+function SslFields({ draft }: FormPartProps) {
+  const mode = sslModeOf(draft)
+  return (
+    <>
+      <Select
+        label="SSL"
+        value={mode ?? HOST_DEFAULT}
+        options={SSL_OPTIONS}
+        onChange={(value) => setSslMode(value === HOST_DEFAULT ? undefined : (value as SslMode))}
+      />
+      {mode === 'no-verify' ? (
+        <Callout tone="warning" title="Certificate not verified">
+          The connection is encrypted, but nothing checks which server answers. Someone on the
+          network path could read the password and the data. Use this only for a server you trust,
+          such as a local or QA database with a self-signed certificate.
+        </Callout>
+      ) : null}
+    </>
+  )
 }
 
 function ServerFields({ draft }: FormPartProps) {
@@ -55,6 +88,7 @@ function ServerFields({ draft }: FormPartProps) {
         placeholder={draft.hasPassword ? 'Unchanged' : ''}
         onChange={(password) => set(formPassword, password)}
       />
+      {draft.engine === 'postgres' ? <SslFields draft={draft} /> : null}
     </>
   )
 }

@@ -263,6 +263,90 @@ describe('SQLite in the connection form', () => {
   })
 })
 
+describe('SSL in the connection form', () => {
+  async function mountWith(requests: Record<string, unknown> = {}) {
+    const host = mockHost({
+      requests: {
+        'connections.list': { saved: [SHOP], worktrees: [] },
+        ...requests,
+      } as never,
+    })
+    return { host, p: await mount(panel, { host }) }
+  }
+
+  test('a new PostgreSQL connection leaves SSL to the host, with no warning', async () => {
+    const { p } = await mountWith()
+
+    await p.press({ label: 'New connection' })
+
+    expect(p.find({ label: 'SSL' })?.props.value).toBe('default')
+    expect(p.find({ text: /Certificate not verified/ })).toBeNull()
+  })
+
+  test('choosing not to verify warns, and the choice is what gets tested', async () => {
+    const tested: unknown[] = []
+    const { p } = await mountWith({
+      'connection.test': (input: unknown) => {
+        tested.push(input)
+        return {}
+      },
+    })
+
+    await p.press({ label: 'New connection' })
+    await p.type({ label: 'Name' }, 'QA')
+    await p.type({ label: 'Host' }, 'qa.internal')
+    await p.select({ label: 'SSL' }, 'no-verify')
+    expect(p.find({ text: /nothing checks which server answers/ })).not.toBeNull()
+    await p.press({ text: 'Test' })
+
+    expect(tested).toMatchObject([{ form: { host: 'qa.internal', sslMode: 'no-verify' } }])
+  })
+
+  test('choosing the default again sends no mode', async () => {
+    const tested: unknown[] = []
+    const { p } = await mountWith({
+      'connection.test': (input: unknown) => {
+        tested.push(input)
+        return {}
+      },
+    })
+
+    await p.press({ label: 'New connection' })
+    await p.select({ label: 'SSL' }, 'verify')
+    await p.select({ label: 'SSL' }, 'default')
+    await p.press({ text: 'Test' })
+
+    expect((tested[0] as { form: object }).form).not.toHaveProperty('sslMode')
+  })
+
+  test('MySQL has no SSL choice', async () => {
+    const { p } = await mountWith()
+
+    await p.press({ label: 'New connection' })
+    await p.select({ label: 'Engine' }, 'mysql')
+
+    expect(p.find({ label: 'SSL' })).toBeNull()
+  })
+
+  test('a saved connection opens on the mode it was saved with', async () => {
+    const form = {
+      name: 'QA',
+      engine: 'postgres' as const,
+      host: 'qa.internal',
+      port: 5432,
+      database: 'shop',
+      user: 'app',
+      sslMode: 'no-verify' as const,
+    }
+    const { p } = await mountWith({ 'connection.get': { form, hasPassword: true } })
+
+    await p.activateItem({ role: 'tree' }, JSON.stringify(['connection', SHOP.ref]))
+
+    expect(p.find({ label: 'SSL' })?.props.value).toBe('no-verify')
+    expect(p.find({ text: /Certificate not verified/ })).not.toBeNull()
+  })
+})
+
 describe('opening a table', () => {
   const tree = { role: 'tree' }
   const connectionKey = JSON.stringify(['connection', SHOP.ref])
