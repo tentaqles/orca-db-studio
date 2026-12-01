@@ -8,8 +8,10 @@ import {
   type FoundSqliteFile,
   type ServerEngine,
   SQLITE_FORM_REQUEST_KEY,
+  type SslMode,
   type Tone,
 } from '../protocol'
+import { sslModeOfLegacyFlag } from '../ssl-mode'
 import {
   collapse,
   forgetObjects,
@@ -33,7 +35,9 @@ export interface FormDraft {
   database: string
   user: string
   path: string
-  /** SSL from a pasted URL's sslmode; absent until a string carries it. No form toggle yet. */
+  /** PostgreSQL's SSL mode, from the form or a pasted URL's sslmode; absent lets the host decide. */
+  sslMode?: SslMode
+  /** What a draft persisted by v0.4.0 or v0.5.0 holds instead of `sslMode`. */
   ssl?: boolean
   /** `''` is no environment, which leaves the color disabled. */
   environment: Environment | ''
@@ -170,23 +174,35 @@ export function chooseFoundFile(file: FoundSqliteFile): void {
 export function pasteConnectionString(text: string): void {
   const parsed = parseConnectionString(text)
   if (!parsed) return
-  const { password, port, ssl, ...fields } = parsed
+  const { password, port, sslMode, ...fields } = parsed
   // A string without a user or database must not wipe what the person typed.
   const present = Object.entries(fields).filter(([, value]) => value !== '')
   // sslmode is carried through so a pasted require/disable reaches the driver, even on a
   // non-managed host the default would not cover. It is always assigned, including undefined, so
   // re-pasting a URL without sslmode clears a previous override and restores the host default.
-  editDraft({ ...Object.fromEntries(present), port: String(port), ssl })
+  editDraft({ ...Object.fromEntries(present), port: String(port), sslMode, ssl: undefined })
   if (password) set(formPassword, password)
 }
 
+/** Undefined is the host's default. The old flag goes with any choice, so it cannot come back. */
+export function setSslMode(sslMode: SslMode | undefined): void {
+  editDraft({ sslMode, ssl: undefined })
+}
+
+/** The draft's mode; a draft persisted with the old flag comes up verifying. */
+export function sslModeOf(draft: FormDraft): SslMode | undefined {
+  return draft.sslMode ?? sslModeOfLegacyFlag(draft.ssl)
+}
+
 function formOf(draft: FormDraft): ConnectionForm {
-  const { name, engine, host, port, database, user, path, ssl, environment, tone } = draft
+  const { name, engine, host, port, database, user, path, environment, tone } = draft
   // A draft persisted before labels joined the form has neither field.
   const label = environment ? { label: { environment, tone: tone ?? 'neutral' } } : {}
   if (!isServer(engine)) return { name, engine, path, ...label }
-  // sslmode travels only when a pasted URL set it; absent lets the driver decide from the host.
-  const sslField = ssl === undefined ? {} : { ssl }
+  // The mode travels only when the person or a pasted URL chose one; absent lets the driver
+  // decide from the host. MySQL has no such choice here.
+  const sslMode = engine === 'postgres' ? sslModeOf(draft) : undefined
+  const sslField = sslMode === undefined ? {} : { sslMode }
   return { name, engine, host, port: Number(port), database, user, ...sslField, ...label }
 }
 

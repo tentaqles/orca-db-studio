@@ -9,6 +9,7 @@ export type {
   PostgresConfig,
   SqlDialect,
   SqliteConfig,
+  SslMode,
 } from './common/config'
 export type {
   ColumnMeta,

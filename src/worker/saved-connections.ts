@@ -10,8 +10,10 @@ import {
   SAVED_CONNECTIONS_KEY,
   type SavedConnection,
   type ServerForm,
+  type SslMode,
   type Tone,
 } from '../protocol'
+import { SSL_MODES, sslModeOfLegacyFlag } from '../ssl-mode'
 
 /** Where v0.2.0 kept SQLite files, as bare paths. Read once and folded into the registry. */
 const LEGACY_SQLITE_KEY = 'sqlite-files'
@@ -26,7 +28,9 @@ type StoredServer = {
   port: number
   database: string
   user: string
-  /** SSL from a pasted URL's sslmode; absent lets the driver decide from the host. */
+  /** PostgreSQL only; absent lets the driver decide from the host. */
+  sslMode?: SslMode
+  /** What v0.4.0 and v0.5.0 saved instead of `sslMode`; read, never written. */
   ssl?: boolean
   label?: StoredLabel
 }
@@ -93,7 +97,10 @@ function entryOf(connection: StoredConnection): ConnectionEntry {
 }
 
 function formOf({ id: _id, ...form }: StoredConnection): ConnectionForm {
-  return form
+  if (form.engine === 'sqlite') return form
+  // A connection saved with the old flag comes up verifying, never encrypted but unchecked.
+  const { ssl, sslMode = sslModeOfLegacyFlag(ssl), ...server } = form
+  return { ...server, ...(sslMode === undefined ? {} : { sslMode }) }
 }
 
 /** The label as sent, or nothing; a value the form does not offer is refused, not stored. */
@@ -123,9 +130,11 @@ function cleanForm(form: ConnectionForm): ConnectionForm {
   if (!Number.isInteger(form.port) || form.port < 1 || form.port > 65535) {
     throw new Error('Enter a port between 1 and 65535')
   }
-  const { label: _sent, ssl, ...server } = form
-  // Only Postgres connects over SSL here; a stray ssl on another engine is dropped, not stored.
-  const sslField = server.engine === 'postgres' && ssl !== undefined ? { ssl } : {}
+  const { label: _sent, sslMode, ...server } = form
+  // Only Postgres connects over SSL here; a stray mode on another engine is dropped, not stored.
+  const sslField = server.engine === 'postgres' && sslMode !== undefined ? { sslMode } : {}
+  if (sslField.sslMode && !SSL_MODES.includes(sslField.sslMode))
+    throw new Error('Choose an SSL mode')
   return {
     ...server,
     name,
@@ -140,8 +149,8 @@ function cleanForm(form: ConnectionForm): ConnectionForm {
 function configOfClean(form: ConnectionForm): ConnectionConfig {
   if (form.engine === 'sqlite') return { engine: 'sqlite', path: form.path }
   if (form.engine === 'postgres') {
-    const { engine, host, port, database, user, ssl } = form
-    return { engine, host, port, database, user, ...(ssl === undefined ? {} : { ssl }) }
+    const { engine, host, port, database, user, sslMode } = form
+    return { engine, host, port, database, user, ...(sslMode === undefined ? {} : { sslMode }) }
   }
   const { engine, host, port, database, user } = form
   return { engine, host, port, database, user }

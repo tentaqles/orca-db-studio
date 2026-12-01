@@ -91,9 +91,9 @@ async function variableName(orca: OrcaWorkerApi): Promise<string> {
 function targetOf(url: string | undefined): WorktreeTarget | undefined {
   const parsed = url ? parseConnectionString(url) : undefined
   if (!url || !parsed) return undefined
-  const { password, engine, host, port, database, user, ssl } = parsed
+  const { password, engine, host, port, database, user, sslMode } = parsed
   return {
-    config: { engine, host, port, database, user, ...(ssl === undefined ? {} : { ssl }) },
+    config: { engine, host, port, database, user, ...(sslMode === undefined ? {} : { sslMode }) },
     password: password || undefined,
     detail: `${user ? `${user}@` : ''}${host}:${port}${database ? `/${database}` : ''}`,
     url,

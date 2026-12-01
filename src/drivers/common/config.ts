@@ -7,14 +7,20 @@ export interface SqliteConfig {
   path: string
 }
 
+/**
+ * How a PostgreSQL connection uses TLS. `verify` checks the certificate chain and the host name;
+ * `no-verify` encrypts without checking who answers, for a server with a self-signed certificate.
+ */
+export type SslMode = 'disable' | 'verify' | 'no-verify'
+
 export interface PostgresConfig {
   engine: 'postgres'
   host: string
   port: number
   database: string
   user: string
-  /** Connect over SSL. Undefined lets the driver decide from the host. */
-  ssl?: boolean
+  /** Undefined lets the driver decide from the host: `verify` on a managed host, `disable` elsewhere. */
+  sslMode?: SslMode
 }
 
 export interface MysqlConfig {

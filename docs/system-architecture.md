@@ -81,6 +81,7 @@ A query result travels to the editor as the answer to one `plugin.request`, whic
 ## Connections
 
 - **Saved connection:** name, engine, host, port, database, user, options in `storage:own`; password in `secrets:own`. When `secrets.protection` is `unavailable`, saving a password fails with an error; nothing falls back to plain storage.
+- **PostgreSQL over SSL:** a connection carries an SSL mode (`disable`, `verify`, `no-verify`) from the form or a URL's `sslmode`; without one, managed hosts get `verify` and other hosts no SSL. `verify` checks the certificate chain and host name against Node's trust store, and only `no-verify`, chosen per connection, skips that ([ADR 0006](adr/0006-postgres-certificate-verified-by-default.md)).
 - **SQLite file:** Orca has no file picker. The panel lists `.db`, `.sqlite`, `.sqlite3` and `.db3` files found in each workspace (skipping `node_modules` and `.git`) and also takes a pasted absolute path. The registry keeps the path, nothing else.
 - **Worktree connection:** the worker lists workspaces with `workspace.list`, reads `<path>/.env` and `<path>/.env.local` (`.env.local` wins when both define it), and looks for the `envVariable` setting (default `DATABASE_URL`). Only `postgres://`, `postgresql://` and `mysql://` URLs count. It is parsed on every use and never stored. Reading these files goes beyond what `workspace:read` describes, so the plugin description says so. Only workspaces on the local machine are read; remote ones are skipped.
 

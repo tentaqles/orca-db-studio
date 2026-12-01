@@ -60,7 +60,7 @@ Keep a query by moving the file out of `.db-studio/` (a folder Git ignores on it
 **Connections**
 
 - PostgreSQL, MySQL/MariaDB and SQLite, from a form or a pasted connection string (`postgres://`, `mysql://`).
-- Connect to managed PostgreSQL such as Neon over SSL: `sslmode` in a pasted connection string or a worktree `.env` turns it on, and `sslmode=disable` turns it off. The connection is encrypted, but the server certificate is not verified yet, so `verify-ca` and `verify-full` behave like `require`.
+- Connect to PostgreSQL over SSL with the server certificate verified: managed hosts such as Azure, RDS and Neon use it by default, and `sslmode` in a pasted connection string or a worktree `.env` turns it on (`require`, `verify-full`) or off (`disable`). A server with a self-signed certificate is refused until you choose "Do not verify" in the connection's SSL field, or `sslmode=no-verify` in its URL. ([ADR 0006](docs/adr/0006-postgres-certificate-verified-by-default.md))
 - Test, edit and delete saved connections.
 - SQLite files saved as connections from the same form, picked from those found in your workspaces or pasted by path.
 - Tag a saved connection with an environment (local, dev, staging, prod). Its query documents show a colored band and a badge in the toolbar, and the panel row names it. Worktree connections cannot be tagged.

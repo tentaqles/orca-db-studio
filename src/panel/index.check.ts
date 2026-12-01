@@ -139,6 +139,21 @@ export default defineCheck({
     persisted: { plugin: { 'connection-form': FILLED_FORM } },
     requests: { 'connections.list': ALL },
   },
+  'form-ssl-no-verify': {
+    persisted: {
+      plugin: {
+        'connection-form': {
+          ...FILLED_FORM,
+          name: 'QA DB',
+          host: 'qa.internal',
+          sslMode: 'no-verify',
+          environment: 'dev',
+          tone: 'accent',
+        },
+      },
+    },
+    requests: { 'connections.list': ALL },
+  },
   'form-error': {
     theme: 'dark',
     persisted: {

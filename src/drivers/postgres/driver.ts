@@ -2,7 +2,8 @@
 // buffered whole. Cancel runs pg_cancel_backend from a second connection; a timeout is the
 // server's statement_timeout, so the server ends the query itself.
 import type { ClientConfig, FieldDef } from 'pg'
-import type { ConnectionConfig, PostgresConfig } from '../common/config'
+import { assertNever } from '../../utils/assert-never'
+import type { ConnectionConfig, PostgresConfig, SslMode } from '../common/config'
 import type { ColumnMeta, Driver, QueryCursor, QueryOptions, Row, Session } from '../common/driver'
 import { type ColumnRow, type ColumnTree, groupColumns, type SchemaTree } from '../common/schema'
 import { formatSize } from '../common/utils'
@@ -250,7 +251,7 @@ class PostgresSession implements Session {
 /**
  * Managed cloud Postgres (AWS RDS/Aurora, Azure, GCP, Supabase, Neon, Timescale, Render…) refuses
  * an unencrypted connection through pg_hba, reporting "no pg_hba.conf entry … no encryption".
- * Default such hosts to SSL so they connect out of the box; a URL's sslmode still overrides this.
+ * Default such hosts to SSL so they connect out of the box; the connection's own mode overrides this.
  */
 function hostNeedsSsl(host: string): boolean {
   return /(?:\.rds\.amazonaws\.com|\.postgres\.database\.azure\.com|\.supabase\.co|\.neon\.tech|\.cloud\.timescale\.com|\.render\.com)$/i.test(
@@ -258,21 +259,59 @@ function hostNeedsSsl(host: string): boolean {
   )
 }
 
-function clientConfig(config: PostgresConfig, secret: string | undefined): ClientConfig {
-  const ssl = config.ssl ?? hostNeedsSsl(config.host)
+function sslOptions(mode: SslMode): ClientConfig['ssl'] {
+  switch (mode) {
+    case 'disable':
+      return false
+    case 'verify':
+      // Said out loud, so NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment cannot turn the check
+      // off. pg checks the certificate against the host it dialled; the CAs are Node's own.
+      return { rejectUnauthorized: true }
+    case 'no-verify':
+      return { rejectUnauthorized: false }
+    default:
+      return assertNever(mode)
+  }
+}
+
+/**
+ * Exported for its tests. `ssl` is never left undefined: pg would then read PGSSLMODE from the
+ * environment, and how a connection is secured must come from the connection alone. The session
+ * opens its cancel connection with this same config.
+ */
+export function clientConfig(config: PostgresConfig, secret: string | undefined): ClientConfig {
+  const mode = config.sslMode ?? (hostNeedsSsl(config.host) ? 'verify' : 'disable')
   return {
     host: config.host,
     port: config.port,
     database: config.database,
     user: config.user,
     password: secret,
-    // SSL on -> rejectUnauthorized:false encrypts the connection without requiring the server's CA
-    // locally, which matches how a desktop client reaches a managed database. An explicit
-    // sslmode=disable (config.ssl === false) passes false through so the pg driver cannot re-enable
-    // SSL from a PGSSLMODE=require environment; only an unspecified mode (config.ssl === undefined
-    // on a non-managed host) stays undefined and lets the driver decide.
-    ssl: ssl ? { rejectUnauthorized: false } : config.ssl === false ? false : undefined,
+    ssl: sslOptions(mode),
   }
+}
+
+/** What Node reports when it refuses a server certificate. */
+const CERTIFICATE_ERRORS = new Set([
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'CERT_UNTRUSTED',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+])
+
+/** A refused certificate says what the person can do; the connection is never retried unverified. */
+function explainCertificate(error: unknown): unknown {
+  if (!(error instanceof Error) || !('code' in error)) return error
+  if (typeof error.code !== 'string' || !CERTIFICATE_ERRORS.has(error.code)) return error
+  return new Error(
+    `The server's certificate could not be verified: ${error.message}. If you trust this server and it uses a self-signed certificate, set SSL to "Do not verify" on this connection (sslmode=no-verify in a URL).`,
+    { cause: error },
+  )
 }
 
 export const postgresDriver: Driver = {
@@ -287,7 +326,7 @@ export const postgresDriver: Driver = {
       await session.open()
     } catch (error) {
       await session.close()
-      throw error
+      throw explainCertificate(error)
     }
     return session
   },
